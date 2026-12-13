@@ -1,12 +1,24 @@
-"""
+﻿"""
 Backend abstraction system for djangocms-picture.
 
 This module provides a pluggable backend system to support different
 image storage and processing solutions.
 """
+from dataclasses import dataclass
+import logging
+
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
+
+
+@dataclass(frozen=True)
+class MediaLibraryEntry:
+    """Represents a Media library menu entry exposed by a picture backend."""
+
+    url: str
+    label: str | None = None
+    identifier: str | None = None
 
 
 class ImageBackend:
@@ -16,6 +28,8 @@ class ImageBackend:
     Backends handle image storage, processing, and URL generation
     for different image management systems.
     """
+
+    label: str | None = None
 
     def save_image(self, image_file, instance, field_name, **options):
         """
@@ -94,6 +108,15 @@ class ImageBackend:
         """
         pass  # Default implementation does no validation
 
+    def get_media_library_entry(self, request):
+        """
+        Return a MediaLibraryEntry for the django CMS Admin menu, or None.
+
+        Backends without a browsable media library (or when the user lacks
+        permission) return None.
+        """
+        return None
+
 
 class BackendRegistry:
     """Registry for managing available image backends."""
@@ -119,9 +142,6 @@ class BackendRegistry:
                 backend_class = import_string(backend_path)
                 self._backends[name] = backend_class
             except ImportError as e:
-                # For now, just skip missing backends instead of raising an error
-                # This allows the system to work even if some backends are not available
-                import logging
                 logging.warning(f"Could not import backend '{name}' from '{backend_path}': {e}")
 
         self._loaded = True
@@ -159,7 +179,6 @@ class BackendRegistry:
 backend_registry = BackendRegistry()
 
 
-# Register default backends on import
 def _register_default_backends():
     """Register the default backends that are available."""
     try:
@@ -168,9 +187,4 @@ def _register_default_backends():
     except ImportError:
         pass  # Filer not available
 
-    # Mark as loaded so it doesn't try to load from settings
     backend_registry._loaded = True
-
-
-# Don't auto-register default backends on import to avoid Django setup issues
-# They will be registered when first accessed through _load_backends()
