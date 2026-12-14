@@ -263,7 +263,8 @@ class FilerImageBackend(ImageBackend):
             or (
                 hasattr(user, "has_perm")
                 and (
-                    user.has_perm("filer.view_folder")
+                    user.has_perm("filer.can_use_directory_listing")
+                    or user.has_perm("filer.view_folder")
                     or user.has_perm("filer.change_folder")
                 )
             )

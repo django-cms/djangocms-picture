@@ -4,7 +4,10 @@ Backend abstraction system for djangocms-picture.
 This module provides a pluggable backend system to support different
 image storage and processing solutions.
 """
+from __future__ import annotations
+
 from dataclasses import dataclass
+from typing import Optional
 import logging
 
 from django.conf import settings
@@ -17,8 +20,8 @@ class MediaLibraryEntry:
     """Represents a Media library menu entry exposed by a picture backend."""
 
     url: str
-    label: str | None = None
-    identifier: str | None = None
+    label: Optional[str] = None
+    identifier: Optional[str] = None
 
 
 class ImageBackend:
@@ -29,7 +32,7 @@ class ImageBackend:
     for different image management systems.
     """
 
-    label: str | None = None
+    label: Optional[str] = None
 
     def save_image(self, image_file, instance, field_name, **options):
         """

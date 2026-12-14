@@ -6,6 +6,7 @@ from django.test import SimpleTestCase
 from django.urls import NoReverseMatch
 
 from djangocms_picture.backends import ImageBackend, MediaLibraryEntry
+from djangocms_picture.backends.filer import FilerImageBackend
 from djangocms_picture.cms_toolbars import (
     SHORTCUTS_BREAK,
     register_media_library_menu,
@@ -67,9 +68,19 @@ class StaticBackend(ImageBackend):
         return self._entry
 
 
+class FakeUser:
+    def __init__(self, is_authenticated=True, is_superuser=False, perms=None):
+        self.is_authenticated = is_authenticated
+        self.is_superuser = is_superuser
+        self._perms = set(perms or ())
+
+    def has_perm(self, perm):
+        return perm in self._perms
+
+
 class MediaLibraryToolbarTests(SimpleTestCase):
     def setUp(self):
-        self.request = SimpleNamespace(user=SimpleNamespace(is_authenticated=True))
+        self.request = SimpleNamespace(user=FakeUser(is_authenticated=True, is_superuser=True))
 
     def test_single_backend_adds_singular_media_library_item(self):
         menu = FakeAdminMenu()
@@ -107,23 +118,30 @@ class MediaLibraryToolbarTests(SimpleTestCase):
             ],
         )
 
-    def test_permission_denial_and_no_eligible_backend_add_nothing(self):
+    def test_filer_permission_denial_and_allowed_directory_listing(self):
+        backend = FilerImageBackend()
+        denied_request = SimpleNamespace(user=FakeUser(is_authenticated=True, perms=()))
         menu = FakeAdminMenu()
-        registry = FakeRegistry(
-            {
-                "external": ImageBackend(),
-                "denied": StaticBackend(entry=None, label="Denied"),
-            }
-        )
-        register_media_library_menu(menu, self.request, registry=registry)
+        registry = FakeRegistry({"filer": backend, "external": ImageBackend()})
+
+        register_media_library_menu(menu, denied_request, registry=registry)
         self.assertEqual(menu.items, [])
         self.assertEqual(menu.submenus, {})
 
-    def test_unreversible_url_does_not_break_toolbar(self):
+        allowed_request = SimpleNamespace(
+            user=FakeUser(is_authenticated=True, perms=("filer.can_use_directory_listing",))
+        )
+        with patch("django.urls.reverse", return_value="/admin/filer/folder/"):
+            register_media_library_menu(menu, allowed_request, registry=registry)
+        self.assertEqual(len(menu.items), 1)
+        self.assertEqual(menu.items[0].url, "/admin/filer/folder/")
+
+    def test_backend_errors_and_unreversible_urls_do_not_break_toolbar(self):
         menu = FakeAdminMenu()
         registry = FakeRegistry(
             {
                 "broken": StaticBackend(error=NoReverseMatch("missing-url")),
+                "crash": StaticBackend(error=RuntimeError("service unavailable")),
                 "valid": StaticBackend(MediaLibraryEntry(url="/admin/valid/", label="Valid")),
             }
         )
@@ -131,17 +149,23 @@ class MediaLibraryToolbarTests(SimpleTestCase):
         self.assertEqual(len(menu.items), 1)
         self.assertEqual(menu.items[0].url, "/admin/valid/")
 
-    def test_duplicate_suppressed_when_filer_toolbar_item_exists(self):
+    def test_duplicate_urls_suppressed_across_backends_and_existing_items(self):
         existing = [SimpleNamespace(label="Media library", url="/admin/filer/folder/")]
         menu = FakeAdminMenu(existing_items=existing)
         registry = FakeRegistry(
             {
                 "filer": StaticBackend(
                     MediaLibraryEntry(url="/admin/filer/folder/", label="Filer")
-                )
+                ),
+                "dam_one": StaticBackend(
+                    MediaLibraryEntry(url="/admin/dam/", label="DAM One")
+                ),
+                "dam_two": StaticBackend(
+                    MediaLibraryEntry(url="/admin/dam/", label="DAM Two")
+                ),
             }
         )
-        with patch("djangocms_picture.cms_toolbars.backend_registry", registry):
-            register_media_library_menu(menu, self.request, registry=registry)
-        self.assertEqual(len(menu.items), 1)
+        register_media_library_menu(menu, self.request, registry=registry)
+        self.assertEqual(len(menu.items), 2)
+        self.assertEqual(menu.items[1].url, "/admin/dam/")
         self.assertEqual(menu.submenus, {})

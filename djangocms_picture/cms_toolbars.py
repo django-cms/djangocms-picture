@@ -1,8 +1,13 @@
 ﻿"""Optional django CMS toolbar integration for picture backend media libraries."""
-from django.urls import NoReverseMatch
+from __future__ import annotations
+
+import logging
+
 from django.utils.translation import gettext_lazy as _
 
 from .backends import MediaLibraryEntry, backend_registry
+
+logger = logging.getLogger(__name__)
 
 try:
     from cms.cms_toolbars import ADMIN_MENU_IDENTIFIER, SHORTCUTS_BREAK
@@ -45,9 +50,10 @@ def _normalize_entry(backend_name, backend, raw_entry):
 
 
 def collect_media_library_entries(request, registry=None):
-    """Collect valid MediaLibraryEntry items from configured backends."""
+    """Collect valid, deduplicated MediaLibraryEntry items from configured backends."""
     active_registry = registry or backend_registry
     entries = []
+    seen_urls = set()
     for name in active_registry.get_available_backends():
         backend = active_registry.get_backend(name)
         hook = getattr(backend, "get_media_library_entry", None)
@@ -55,10 +61,15 @@ def collect_media_library_entries(request, registry=None):
             continue
         try:
             raw_entry = hook(request)
-        except NoReverseMatch:
+        except Exception:
+            logger.exception(
+                "Failed to collect media library entry for picture backend '%s'",
+                name,
+            )
             continue
         entry = _normalize_entry(name, backend, raw_entry)
-        if entry is not None:
+        if entry is not None and entry.url not in seen_urls:
+            seen_urls.add(entry.url)
             entries.append(entry)
     entries.sort(key=lambda item: (item.label or "").lower())
     return entries
@@ -70,6 +81,13 @@ def _get_existing_menu_urls(admin_menu):
         item_url = getattr(item, "url", None)
         if item_url:
             urls.add(item_url)
+    submenus = getattr(admin_menu, "submenus", None)
+    if isinstance(submenus, dict):
+        for submenu in submenus.values():
+            for item in getattr(submenu, "items", ()):
+                item_url = getattr(item, "url", None)
+                if item_url:
+                    urls.add(item_url)
     return urls
 
 
@@ -98,8 +116,11 @@ def register_media_library_menu(admin_menu, request, registry=None):
         _("Media libraries"),
         position=position,
     )
+    submenu_urls = _get_existing_menu_urls(admin_menu)
     for entry in entries:
-        submenu.add_sideframe_item(entry.label, url=entry.url)
+        if entry.url not in submenu_urls:
+            submenu.add_sideframe_item(entry.label, url=entry.url)
+            submenu_urls.add(entry.url)
 
 
 if CMSToolbar is not None and toolbar_pool is not None:
