@@ -247,3 +247,28 @@ class FilerImageBackend(ImageBackend):
             kwargs['on_delete'] = getattr(models, kwargs['on_delete'])
 
         return kwargs
+
+    label = "Filer"
+
+    def get_media_library_entry(self, request):
+        """Return the django-filer library admin entry when permitted."""
+        from django.urls import reverse
+        from ..backends import MediaLibraryEntry
+
+        user = getattr(request, "user", None)
+        if user is None or not getattr(user, "is_authenticated", False):
+            return None
+        if not (
+            getattr(user, "is_superuser", False)
+            or (
+                hasattr(user, "has_perm")
+                and (
+                    user.has_perm("filer.can_use_directory_listing")
+                    or user.has_perm("filer.view_folder")
+                    or user.has_perm("filer.change_folder")
+                )
+            )
+        ):
+            return None
+        url = reverse("admin:filer-directory_listing-root")
+        return MediaLibraryEntry(url=url, label=self.label, identifier="filer")
